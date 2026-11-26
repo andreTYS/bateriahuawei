@@ -1,90 +1,101 @@
 # Driver Huawei ESM ↔ Victron Cerbo GX
 
-Driver no oficial que permite integrar baterías de litio **Huawei ESM** (modelos
-**ESM-48150B1** y **ESM-48100B1**) con sistemas **Victron Energy** (Cerbo GX /
-Venus OS), ya que Huawei no ofrece comunicación nativa con el ecosistema Victron.
+Driver no oficial que integra baterías de litio **Huawei ESM**
+(**ESM-48150B1** y **ESM-48100B1**) con sistemas **Victron Energy**
+(Cerbo GX / Venus OS). Huawei no ofrece comunicación nativa con Victron.
 
-Desarrollado por **Moqueguasoft** para el cliente **Inversiones ICR S.R.L.**,
-validado en varias instalaciones físicas reales.
+Desarrollado por **Moqueguasoft** para **Inversiones ICR S.R.L.** y en
+funcionamiento en varias instalaciones reales.
 
-## ¿Qué hace?
+## Qué hace
 
-El Cerbo GX no puede hablar directamente con la batería Huawei (que usa Modbus
-RTU por RS485 con un mapa de registros propio, no estándar). Este driver:
-
-1. Lee la batería por **Modbus TCP**, a través de un gateway RS485↔Ethernet.
-2. Traduce esos datos (voltaje, SOC, SOH, temperatura, corriente, límites de
-   carga/descarga, fallos/protecciones) a las rutas D-Bus que Venus OS espera
-   de una batería nativa.
-3. Publica el dispositivo como `com.victronenergy.battery.huawei_<instancia>`,
-   para que el Cerbo lo pueda seleccionar como **Monitor de batería** y
-   habilitar **DVCC** (control dinámico de voltaje/corriente de carga).
-4. Aplica protección activa por software (sobrevoltaje y bajo voltaje) con
-   histéresis, reduciendo dinámicamente los límites de carga/descarga antes
-   de que la propia batería tenga que protegerse sola.
-5. Tiene un mecanismo de **fail-safe**: si pasa demasiado tiempo sin poder
-   refrescar los límites desde la batería, deja de confiar en el último dato
-   conocido y fuerza valores conservadores.
+1. Lee la batería por **Modbus TCP** a través de un gateway RS485↔Ethernet.
+2. Publica voltaje, corriente, potencia, SOC, SOH, temperatura y los límites
+   de carga/descarga en el D-Bus de Venus OS, como una batería nativa
+   (`com.victronenergy.battery.huawei_<instancia>`).
+3. Permite elegirla como **Monitor de batería** y usar **DVCC**.
+4. Protege por software: reduce los límites de carga ante sobrevoltaje y de
+   descarga ante bajo voltaje, con histéresis.
+5. **Fail-safe**: si pasan 5 minutos sin poder refrescar los límites,
+   publica valores conservadores en vez de confiar en datos viejos.
 
 ## Arquitectura
 
 ```
-[Batería Huawei ESM] --RS485--> [Gateway RS485-Ethernet, ej. USR-IOT 304-SOCKA1]
-                                          |
-                                     Modbus TCP (red local)
-                                          |
-                                   [Cerbo GX / Venus OS]
-                                          |
-                      dbus-huawei-battery.py (este driver, corre como servicio)
-                                          |
-                                     D-Bus (Venus OS)
-                                          |
-                         Cerbo UI + VRM + DVCC lo ven como batería nativa
+[Batería Huawei ESM] --RS485 (COM_IN)--> [Gateway USR-IOT 304-SOCKA1]
+                                                  |
+                                           Modbus TCP (red local, puerto 8235)
+                                                  |
+                         +------------------------+------------------------+
+                         |                                                 |
+                 [Cerbo GX / Venus OS]                              [PC con Windows]
+            driver/dbus-huawei-battery.py                    scripts-validacion/ (pruebas)
+                         |
+                   D-Bus → panel del Cerbo, VRM, DVCC
 ```
 
-El gateway debe configurarse en modo **"Modbus Simple Protocol Conversion"**
-(también llamado modo EDGE Gateway), con **Work Mode = "TCP Server"**.
+## Configuración estándar
 
-## Contenido del repositorio
-
-| Carpeta/archivo | Contenido |
+| | Valor |
 |---|---|
-| `driver/dbus-huawei-battery.py` | Driver principal (v2.2, versión corregida) — correr en el Cerbo |
-| `driver/dbus-huawei-battery-multi.py` | Variante para leer varias baterías a la vez (un gateway por batería) |
-| `driver/watchdog-gateway-huawei.py` | Script opcional de monitoreo del gateway (no reconfigura automáticamente) |
-| `scripts-validacion/` | Scripts para correr desde una PC y probar la comunicación Modbus de forma independiente al Cerbo |
-| `docs/registros-modbus.md` | Mapa de registros Modbus usados, con su escala y estado de validación |
-| `docs/instalacion.md` | Guía paso a paso: acceso SSH, instalación del driver, puesta en marcha |
-| `docs/troubleshooting.md` | Problemas recurrentes encontrados en campo y cómo resolverlos |
+| Gateway: puerto serie | **9600 baudios, 8 bits, paridad NONE, 1 stop** |
+| Gateway: Work Mode | **TCP Server**, puerto **8235** |
+| Gateway: EDGE Gateway | **Modbus Simple Protocol Conversion** |
+| Dirección Modbus de la batería | **214** |
+| IP del gateway (instalación actual) | **192.168.1.17** |
 
-## Instalaciones donde está desplegado
+## Inicio rápido
+
+1. Configura el gateway según la tabla anterior.
+2. **Prueba desde la PC:** pon la IP en `scripts-validacion/config.py` y
+   ejecuta `python leer_bateria.py`.
+3. **Instala en el Cerbo:** pon la IP en el bloque de configuración de
+   `driver/dbus-huawei-battery.py`, súbelo y crea el servicio.
+
+Guía completa paso a paso: [`docs/instalacion.md`](docs/instalacion.md).
+
+## Contenido
+
+| Archivo | Qué es |
+|---|---|
+| `driver/dbus-huawei-battery.py` | Driver principal, corre en el Cerbo GX |
+| `driver/dbus-huawei-battery-multi.py` | Variante para varias baterías (un gateway por batería) |
+| `driver/watchdog-gateway-huawei.py` | Opcional: registra caídas del gateway |
+| `scripts-validacion/config.py` | **IP del gateway y dirección Modbus para las pruebas desde PC** |
+| `scripts-validacion/escanear_direcciones.py` | Encuentra la dirección Modbus de la batería |
+| `scripts-validacion/leer_bateria.py` | Lectura continua completa (mismos datos que el driver) |
+| `scripts-validacion/leer_crudo.py` | Valores crudos, para validar la escala de corriente |
+| `docs/instalacion.md` | Instalación paso a paso |
+| `docs/registros-modbus.md` | Mapa de registros Modbus y escalas |
+| `docs/troubleshooting.md` | Problemas encontrados en campo y su solución |
+
+## Dónde cambiar la IP
+
+| Qué | Archivo | Línea |
+|---|---|---|
+| Driver del Cerbo | `driver/dbus-huawei-battery.py` | `GATEWAY_IP` (bloque de configuración) |
+| Pruebas desde la PC | `scripts-validacion/config.py` | `GATEWAY_IP` |
+| Varias baterías | `driver/dbus-huawei-battery-multi.py` | `gateway_ip` en la lista `BATERIAS` |
+| Watchdog | `driver/watchdog-gateway-huawei.py` | `GATEWAY_IP` |
+
+## Instalaciones
 
 - **Uno** (primera instalación)
 - **Icr 2 / Pizarro**
 - **Obra 3 / Hostal la Chosita**
 
-Cada instalación tiene su propia configuración de red (IP del gateway, IP del
-Cerbo, DEVICE_INSTANCE) — ver la sección de configuración al inicio de cada
-copia del driver desplegada, y `docs/instalacion.md`.
+## Pendientes conocidos
 
-## Estado conocido / pendientes
-
-- El **factor de escala de corriente** (`CURRENT_SCALE`) está inferido en
-  `0.01` pero no confirmado con una medición externa confiable (pinza
-  amperimétrica) en todas las instalaciones — ver `docs/registros-modbus.md`.
-- El mapeo exacto de cada **bit de fallo/protección/advertencia** (registros
-  `0x0046`, `0x0048`, `0x0049`) no está documentado oficialmente por Huawei;
-  se publican en crudo (hex) para poder correlacionarlos manualmente la
-  próxima vez que ocurra una alarma real.
-- La lectura del **número de serie** de la batería se investigó (requiere una
-  secuencia de autenticación con escrituras Modbus + función custom FC41,
-  documentada por el proyecto comunitario
-  [ModbusReader_SR](https://github.com/nestorcal/ModbusReader_SR)) pero
-  **no se implementó** por seguridad: implica escribir sobre una batería en
-  producción sin tener los valores de autenticación confirmados al 100%.
+- **Escala de corriente** (`CURRENT_SCALE = 0.01`): inferida, falta
+  confirmarla con pinza amperimétrica (`scripts-validacion/leer_crudo.py`).
+- **Bits de fallo/protección/advertencia** (`0x0046`, `0x0048`, `0x0049`):
+  Huawei no los documenta; se publican en hexadecimal para correlacionarlos
+  cuando ocurra una alarma.
+- **Número de serie**: requiere escrituras Modbus de autenticación; no se
+  implementó por seguridad (ver `docs/registros-modbus.md`).
 
 ## Licencia / uso
 
-Desarrollo interno de Moqueguasoft para Inversiones ICR S.R.L. Úsalo bajo tu
-propio criterio — es un driver no oficial, no respaldado por Huawei ni por
-Victron Energy.
+Desarrollo interno de Moqueguasoft para Inversiones ICR S.R.L. Driver no
+oficial, sin respaldo de Huawei ni de Victron Energy. Úsalo bajo tu propio
+criterio.
