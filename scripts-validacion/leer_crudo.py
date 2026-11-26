@@ -13,7 +13,7 @@ import sys
 from pymodbus.client import ModbusTcpClient
 
 # ---------- AJUSTA ESTO a los datos de la instalacion Icr 2 ----------
-GATEWAY_IP = "192.168.1.27"   # IP del gateway en esta ubicacion
+GATEWAY_IP = "192.168.1.17"   # IP del gateway en esta ubicacion
 GATEWAY_PORT = 8235
 SLAVE_ID = 214
 # -----------------------------------------------------------------------

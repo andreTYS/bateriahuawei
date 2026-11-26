@@ -21,7 +21,7 @@ except ImportError:
     sys.exit(1)
 
 # ---------- CONFIGURACION - AJUSTA ESTO ----------
-GATEWAY_IP = "192.168.101.9"
+GATEWAY_IP = "192.168.1.17"
 GATEWAY_PORT = 8235
 # Lista de direcciones a probar. Cubre las mas comunes en equipos Huawei/telecom.
 SLAVE_IDS_A_PROBAR = [214, 1, 2, 3, 10, 21, 40, 100, 200, 247, 0]

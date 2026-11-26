@@ -21,9 +21,9 @@ except ImportError:
     sys.exit(1)
 
 # ---------- CONFIGURACION - AJUSTA ESTO ----------
-GATEWAY_IP = "192.168.101.9"
+GATEWAY_IP = "192.168.1.17"
 GATEWAY_PORT = 8235
-SLAVE_ID = 1  # Direccion Modbus de la bateria (prueba 1, 2, 21... si no responde)
+SLAVE_ID = 214  # Direccion Modbus de la bateria (prueba 1, 2, 21... si no responde)
 # --------------------------------------------------
 
 # Registros a leer: (nombre, direccion, cantidad_de_registros, factor_escala, unidad)

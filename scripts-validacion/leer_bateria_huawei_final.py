@@ -22,7 +22,7 @@ except ImportError:
     sys.exit(1)
 
 # ---------- CONFIGURACION ----------
-GATEWAY_IP = "192.168.101.9"
+GATEWAY_IP = "192.168.1.17"
 GATEWAY_PORT = 8235
 SLAVE_ID = 214
 # ------------------------------------
