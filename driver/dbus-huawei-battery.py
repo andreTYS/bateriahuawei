@@ -93,7 +93,7 @@ except ImportError:
     import gobject as GLib
 
 # ================== CONFIGURACION DE RED (AJUSTA A TU INSTALACION) ==================
-GATEWAY_IP = "192.168.18.148"
+GATEWAY_IP = "192.168.1.17"
 GATEWAY_PORT = 8235
 SLAVE_ID = 214
 POLL_INTERVAL_MS = 3000
