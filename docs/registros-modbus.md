@@ -4,7 +4,7 @@ Registros leídos vía **Holding Registers** (función Modbus 0x03), accedidos
 por Modbus TCP a través del gateway RS485↔Ethernet. Todos son de 16 bits.
 
 **Dirección Modbus (slave/device id) de la batería:** `214` — encontrada
-escaneando (ver `scripts-validacion/escanear_direcciones_huawei.py`); no es
+escaneando (ver `scripts-validacion/escanear_direcciones.py`); no es
 la dirección por defecto típica (1), así que si se reemplaza el equipo o se
 agrega uno nuevo, vuelve a escanear antes de asumir que es 214.
 
@@ -65,5 +65,5 @@ verificada.
 ## Nota sobre direcciones alternativas
 
 En instalaciones futuras, si la dirección 214 no responde, probar con el
-script `scripts-validacion/escanear_direcciones_huawei.py`, que recorre
-`[214, 1, 2, 3, 10, 21, 40, 100, 200, 247, 0]`.
+script `scripts-validacion/escanear_direcciones.py`, que recorre
+`[214, 1, 2, 3, 10, 21, 40, 100, 200, 247]`.

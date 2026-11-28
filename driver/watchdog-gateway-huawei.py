@@ -1,24 +1,16 @@
 #!/usr/bin/env python3
 """
-watchdog-gateway-huawei
--------------------------
-Monitorea la conectividad Modbus TCP hacia el gateway RS485-Ethernet cada
-cierto tiempo, y deja un registro claro de caidas prolongadas - util para
-detectar cuando el gateway "olvido" su configuracion de Work Mode = TCP
-Server tras un corte de energia (el sintoma es: conecta al puerto TCP
-pero la bateria no responde, o el puerto ni siquiera acepta conexion).
+watchdog-gateway-huawei (opcional)
+----------------------------------
+Revisa cada CHECK_INTERVAL_S si el puerto TCP del gateway RS485<->Ethernet
+acepta conexiones, y deja constancia en el log y en ARCHIVO_ESTADO de las
+caidas prolongadas (tipico tras un corte de energia del gateway).
 
-LIMITACION IMPORTANTE (honesta): este script NO reconfigura el gateway
-automaticamente. No tenemos documentado con certeza el endpoint/formulario
-que usa su interfaz web para escribir la configuracion (solo sabemos como
-se ve navegando manualmente), y enviar peticiones a ciegas a un endpoint
-no confirmado podria escribir datos incorrectos sin que te des cuenta.
-Este script se limita a DETECTAR y DEJAR CONSTANCIA de forma confiable,
-para que la correccion manual (revisar Work Mode en la interfaz web) sea
-mas rapida de decidir cuando hace falta.
+Solo DETECTA y registra: no reconfigura el gateway. Si alerta, revisa a mano
+http://<ip-del-gateway> -> Port Parameter contra la configuracion estandar
+(docs/instalacion.md).
 
-Instalacion: igual que el driver principal, como servicio independiente
-en /data/watchdog-gateway-huawei/service/
+Instalacion como servicio: docs/instalacion.md (seccion "Watchdog").
 """
 
 import socket
@@ -28,7 +20,7 @@ import logging
 from datetime import datetime, timezone
 
 # ---------------- CONFIGURACION ----------------
-GATEWAY_IP = "192.168.1.27"
+GATEWAY_IP = "192.168.1.17"
 GATEWAY_PORT = 8235
 CHECK_INTERVAL_S = 60          # cada cuanto revisa
 TIMEOUT_S = 5                  # timeout de cada intento de conexion
@@ -96,7 +88,7 @@ def main():
                         log.error(
                             f"ALERTA: gateway lleva {minutos_caido:.0f} minutos sin "
                             f"responder. Revisa manualmente http://{GATEWAY_IP} -> "
-                            f"Port Parameter -> Work Mode debe ser 'TCP Server'."
+                            f"Port Parameter (9600 8N1, TCP Server, puerto {GATEWAY_PORT})."
                         )
                 except (KeyError, ValueError):
                     pass
@@ -107,40 +99,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-"""
---------------------------------------------------------------------------
-INSTALACION (via SSH, independiente del driver principal):
---------------------------------------------------------------------------
-1. Crear estructura:
-     mkdir -p /data/watchdog-gateway-huawei/service/log
-
-2. Subir este archivo (desde una ventana NUEVA de PowerShell, sin SSH):
-     scp "C:\\ruta\\watchdog-gateway-huawei.py" root@192.168.1.22:/data/watchdog-gateway-huawei/
-
-3. Dar permisos:
-     chmod +x /data/watchdog-gateway-huawei/watchdog-gateway-huawei.py
-
-4. Crear el servicio:
-     cat > /data/watchdog-gateway-huawei/service/run << 'EOF'
-     #!/bin/sh
-     exec python3 /data/watchdog-gateway-huawei/watchdog-gateway-huawei.py
-     EOF
-     chmod +x /data/watchdog-gateway-huawei/service/run
-
-     cat > /data/watchdog-gateway-huawei/service/log/run << 'EOF'
-     #!/bin/sh
-     exec svlogd -tt /data/watchdog-gateway-huawei/log
-     EOF
-     chmod +x /data/watchdog-gateway-huawei/service/log/run
-     mkdir -p /data/watchdog-gateway-huawei/log
-
-5. Activar:
-     ln -s /data/watchdog-gateway-huawei/service /service/watchdog-gateway-huawei
-     echo 'ln -s /data/watchdog-gateway-huawei/service /service/watchdog-gateway-huawei' >> /data/rc.local
-
-6. Verificar:
-     svstat /service/watchdog-gateway-huawei
-     cat /data/watchdog-gateway-huawei/estado.json
---------------------------------------------------------------------------
-"""

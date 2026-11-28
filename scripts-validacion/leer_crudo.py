@@ -1,54 +1,41 @@
 #!/usr/bin/env python3
 """
-Lee el valor CRUDO (sin ninguna escala aplicada) del registro de corriente
-y voltaje de la bateria Huawei, para calcular el factor de escala real
-comparando contra la potencia/corriente real conocida (ej. la que reporta
-el MPPT o un medidor externo).
+Lee el valor CRUDO (sin escala) de voltaje y corriente, para confirmar el
+factor de escala de corriente (CURRENT_SCALE).
 
-Ajusta GATEWAY_IP, GATEWAY_PORT y SLAVE_ID a los de la instalacion actual
-(Pizarro / Icr 2) antes de correr.
+Uso: correlo mientras haya una corriente real conocida (medida con pinza
+amperimetrica, o la potencia que muestra el MPPT/VRM en ese momento) y elige
+el factor cuyo resultado mas se acerque.
+
+    python leer_crudo.py
 """
 
 import sys
-from pymodbus.client import ModbusTcpClient
 
-# ---------- AJUSTA ESTO a los datos de la instalacion Icr 2 ----------
-GATEWAY_IP = "192.168.1.27"   # IP del gateway en esta ubicacion
-GATEWAY_PORT = 8235
-SLAVE_ID = 214
-# -----------------------------------------------------------------------
+from comun import conectar, leer_bloque, con_signo
+from config import SLAVE_ID
 
-def leer(client, addr):
-    try:
-        r = client.read_holding_registers(address=addr, count=1, device_id=SLAVE_ID)
-    except TypeError:
-        try:
-            r = client.read_holding_registers(address=addr, count=1, slave=SLAVE_ID)
-        except TypeError:
-            r = client.read_holding_registers(addr, 1)
-    if r.isError():
-        return None
-    return r.registers[0]
 
-def con_signo(v):
-    if v is None:
-        return None
-    return v - 65536 if v > 32767 else v
+def main():
+    client = conectar()
+    bloque, err = leer_bloque(client, 0x0000, 6, SLAVE_ID)
+    client.close()
 
-client = ModbusTcpClient(GATEWAY_IP, port=GATEWAY_PORT, timeout=3)
-if not client.connect():
-    print(f"No se pudo conectar a {GATEWAY_IP}:{GATEWAY_PORT}")
-    sys.exit(1)
+    if err:
+        print(f"No se pudo leer la bateria: {err}")
+        sys.exit(1)
 
-voltaje_raw = leer(client, 0x0000)
-corriente_raw = con_signo(leer(client, 0x0002))
+    voltaje = bloque[0] * 0.01
+    crudo = con_signo(bloque[2])
 
-print(f"Voltaje - valor crudo: {voltaje_raw}  (con factor 0.01 -> {voltaje_raw * 0.01 if voltaje_raw else '?'} V)")
-print(f"Corriente - valor crudo: {corriente_raw}")
-print()
-print("Con este valor crudo de corriente, y sabiendo la potencia REAL")
-print("actual (ej. la que reporta el MPPT en watts), calcula el factor:")
-print("  factor_real = corriente_real_en_amperios / valor_crudo")
-print("  donde corriente_real_en_amperios = potencia_real_W / voltaje_V")
+    print(f"Voltaje: {voltaje:.2f} V  (crudo: {bloque[0]})")
+    print(f"Corriente, valor CRUDO: {crudo}\n")
+    for factor in (0.1, 0.01):
+        amperios = crudo * factor
+        print(f"Con factor {factor:<5} -> {amperios:8.2f} A  -> {voltaje * amperios:7.0f} W")
+    print("\nFactor real = corriente_real_A / valor_crudo")
+    print("(corriente_real_A = potencia_real_W / voltaje_V)")
 
-client.close()
+
+if __name__ == "__main__":
+    main()

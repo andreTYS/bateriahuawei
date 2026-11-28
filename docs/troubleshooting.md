@@ -44,7 +44,9 @@ for kwargs_intento in ({"device_id": SLAVE_ID}, {"slave": SLAVE_ID}, {"unit": SL
         return res.registers
 return None
 ```
-Ya implementado en `driver/dbus-huawei-battery.py` (función `_leer_bloque`).
+Ya implementado en los dos drivers (función `_leer_bloque`). Los scripts de
+la PC detectan el nombre correcto del parámetro según la versión de
+pymodbus instalada.
 
 ## 3. `No module named pip` / `No module named tomllib`
 
@@ -57,15 +59,18 @@ a `site-packages` (ver `docs/instalacion.md`, paso 4).
 ## 4. El gateway revierte su configuración tras un corte de energía
 
 **Síntoma:** tras un corte de luz, el driver deja de poder conectar
-(`Connection refused`), aunque antes funcionaba.
+(`Connection refused`) o la batería deja de responder, aunque antes
+funcionaba.
 
-**Causa:** el gateway suele volver a su Work Mode de fábrica ("TCP Client")
-en vez de mantener "TCP Server". De forma similar, la paridad del puerto
-serie puede revertir de EVEN a NONE.
+**Causa:** el gateway puede perder parte de su configuración (por ejemplo,
+Work Mode pasa a "TCP Client").
 
-**No hay fix permanente conocido.** Hay que revisar manualmente
-`http://<ip-del-gateway>` → Port Parameter, tras cada corte de energía del
-gateway (no del Cerbo).
+**Fix:** revisar `http://<ip-del-gateway>` → **Port Parameter** y **EDGE
+Gateway** contra la configuración estándar de `docs/instalacion.md`
+(9600 baudios, 8 bits, paridad NONE, 1 stop, TCP Server, puerto 8235,
+"Modbus Simple Protocol Conversion"), guardar y reiniciar el gateway. El
+script opcional `driver/watchdog-gateway-huawei.py` ayuda a detectar estas
+caídas.
 
 ## 5. La IP del Cerbo cambia constantemente (WiFi + DHCP)
 
@@ -107,13 +112,13 @@ en el panel vs 37% leído directo desde PC).
 **Causa:** el driver puede seguir reportando el último valor exitoso aunque
 haya dejado de actualizar hace mucho tiempo, sin marcarlo como obsoleto.
 
-**Fix:** agregadas las rutas `/CustomInfo/UltimaLecturaOk` y
-`/CustomInfo/SegundosDesdeUltimaLectura` (desde v2.1), para poder verificar
+**Fix:** el driver publica `/CustomInfo/UltimaLecturaOk` y
+`/CustomInfo/SegundosDesdeUltimaLectura`, para poder verificar
 en cualquier momento qué tan reciente es el dato:
 ```bash
 dbus -y com.victronenergy.battery.huawei_42 /CustomInfo/SegundosDesdeUltimaLectura GetValue
 ```
-Además, el mecanismo de fail-safe (ver README) fuerza valores conservadores
+Además, el mecanismo de fail-safe fuerza valores conservadores
 si pasan más de `STALE_FAILSAFE_SEGUNDOS` (300s por defecto) sin poder
 refrescar los límites.
 

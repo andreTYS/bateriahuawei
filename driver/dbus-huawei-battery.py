@@ -1,72 +1,26 @@
 #!/usr/bin/env python3
 """
-dbus-huawei-battery (v2.2 - version pulida y robusta)
----------------------------------------------------------
-Driver que lee la bateria Huawei ESM-48150B1 via Modbus TCP (a traves del
-gateway RS485-Ethernet) y la publica en el dbus de Venus OS como bateria
-nativa (com.victronenergy.battery.huawei_42), con proteccion activa para
-DVCC en ambos extremos (sobrevoltaje y bajo voltaje).
+dbus-huawei-battery
+-------------------
+Driver para Venus OS (Victron Cerbo GX) que lee una bateria Huawei ESM
+(ESM-48150B1 / ESM-48100B1) por Modbus TCP, a traves de un gateway
+RS485<->Ethernet, y la publica en el D-Bus como bateria nativa
+(com.victronenergy.battery.huawei_<DEVICE_INSTANCE>).
 
-NINGUN valor de lectura ni escala de conversion fue modificado respecto a
-las versiones anteriores ya validadas - todos los cambios de esta version
-son de robustez del codigo, no de los datos.
-
-CAMBIOS EN v2.2 (respecto a v2.0):
-  1. Se retiro el campo de numero de serie leido/escrito por Modbus. Se
-     investigo el tema (ver nota abajo) y se decidio NO implementarlo por
-     seguridad: requeriria una secuencia de ESCRITURAS Modbus (no solo
-     lecturas) sobre una bateria en operacion, y no es prudente probar
-     eso mientras el sistema esta cargando en produccion. El campo
-     '/Serial' vuelve a un identificador generico fijo.
-  2. Chequeos defensivos de longitud en cada bloque leido (evita
-     IndexError si el gateway devolviera un paquete truncado).
-  3. Backoff simple antes de reintentar conectar tras un fallo de socket
-     (no reintenta la conexion sin pausa).
-  4. Cierre ordenado: si el servicio se detiene, marca /Connected=0 y
-     cierra el socket limpiamente en vez de simplemente desaparecer.
-  5. Numero de version actualizado en el propio dbus para poder
-     confirmar desde fuera que instancia esta corriendo.
-
-NOTA sobre el numero de serie (investigacion, no implementado):
-  Se encontro un proyecto de la comunidad (ModbusReader_SR, especifico
-  para este mismo modelo) que documenta como leerlo: requiere una
-  secuencia de autenticacion de 3 pasos con ESCRITURAS en los registros
-  37500/37501, seguida de un codigo de funcion Modbus no estandar (FC41,
-  similar al concepto de MEI) para pedir bloques de informacion extendida
-  (numero de serie, fabricante, fecha). Sin los valores exactos de esa
-  secuencia de autenticacion documentados con certeza, e implicando
-  escrituras sobre una bateria en produccion, no se aplico aqui. Si en el
-  futuro quieres el numero de serie, la ruta mas segura es usar esa
-  herramienta de la comunidad de forma aislada (bateria no critica en ese
-  momento) y luego, si funciona, copiar el numero manualmente como texto
-  fijo en este driver - nunca leerlo en cada ciclo de una bateria activa
-  con una secuencia de escritura no verificada al 100%.
-
-CAMBIOS HEREDADOS DE v2.0/v2.1 (siguen vigentes):
-  - Lectura por BLOQUES (3 peticiones en vez de registro por registro).
-  - Fail-safe: tras STALE_FAILSAFE_SEGUNDOS sin poder refrescar limites,
-    se fuerzan valores conservadores en vez de confiar en datos viejos.
-  - Proteccion simetrica: sobrevoltaje Y bajo voltaje reducen
-    dinamicamente los limites de carga/descarga para DVCC.
-  - Bitfields de fallos/protecciones/advertencias publicados en crudo.
-  - Marca de tiempo de la ultima lectura exitosa, consultable en
-    cualquier momento para saber si el dato que ves esta actualizado:
+Funciones:
+  - Lectura por bloques (3 peticiones Modbus por ciclo).
+  - Publica voltaje, corriente, potencia, SOC, SOH, temperatura y los
+    limites de carga/descarga que reporta la bateria, para DVCC.
+  - Proteccion activa con histeresis: sobrevoltaje reduce MaxChargeVoltage
+    y bajo voltaje reduce MaxDischargeCurrent.
+  - Fail-safe: si pasan STALE_FAILSAFE_SEGUNDOS sin refrescar los limites,
+    publica valores conservadores en vez de confiar en datos viejos.
+  - Bitfields de fallos/protecciones/advertencias publicados en crudo (hex).
+  - Diagnostico de frescura del dato:
       dbus -y com.victronenergy.battery.huawei_42 /CustomInfo/SegundosDesdeUltimaLectura GetValue
 
-PENDIENTE (documentado, no resuelto en este driver):
-  - CURRENT_SCALE sigue INFERIDO (no confirmado con lectura cruda +
-    potencia real conocida). Valida con el script de PC cuando haya
-    carga solar activa y compares contra la potencia real del MPPT.
-  - El mapeo exacto de cada bit en los registros de fallos/protecciones
-    no esta documentado oficialmente - se publican en crudo para
-    correlacionarlos manualmente la proxima vez que ocurra una alarma.
-
-Configuracion de esta instalacion (Icr 2 / Pizarro):
-  - Gateway: 192.168.1.27:8235 (modo "Modbus Simple Protocol Conversion",
-    Work Mode = TCP Server -- revisa esto tras cada corte de energia,
-    este gateway tiende a resetear ese valor)
-  - Direccion Modbus (slave/device id) de la bateria: 214
-  - Cerbo: 192.168.1.22
+Instalacion y configuracion del gateway: ver docs/instalacion.md
+Solo hay que ajustar el bloque CONFIGURACION DE LA INSTALACION de abajo.
 """
 
 import os
@@ -92,12 +46,15 @@ try:
 except ImportError:
     import gobject as GLib
 
-# ================== CONFIGURACION DE RED (AJUSTA A TU INSTALACION) ==================
-GATEWAY_IP = "192.168.18.148"
-GATEWAY_PORT = 8235
-SLAVE_ID = 214
+# ================== CONFIGURACION DE LA INSTALACION (AJUSTA ESTO) ===================
+GATEWAY_IP = "192.168.1.17"      # IP del gateway RS485<->Ethernet
+GATEWAY_PORT = 8235              # "Local Port Number" del gateway
+SLAVE_ID = 214                   # direccion Modbus de la bateria (ver escanear_direcciones.py)
+DEVICE_INSTANCE = 42             # unico por bateria en el mismo Cerbo
+# =======================================================================================
+
+VERSION = "2.3"
 POLL_INTERVAL_MS = 3000
-DEVICE_INSTANCE = 42
 MODBUS_TIMEOUT_S = 2
 MAX_FALLOS_SEGUIDOS = 5          # tras cuantos fallos SEGUIDOS se marca /Connected=0
 STALE_FAILSAFE_SEGUNDOS = 300    # 5 min sin poder refrescar limites -> modo fail-safe
@@ -105,7 +62,7 @@ RECONEXION_ESPERA_S = 2          # pausa antes de reintentar conectar tras un fa
 
 # --- Escalas de conversion de los registros crudos ---
 VOLTAGE_SCALE = 0.01   # VALIDADO (4851 crudo = 48.51V, confirmado en pruebas reales)
-CURRENT_SCALE = 0.01   # INFERIDO, pendiente de confirmar con leer_crudo.py
+CURRENT_SCALE = 0.01   # INFERIDO, pendiente de confirmar con pinza (ver docs/registros-modbus.md)
 
 # --- Umbrales de SOBREVOLTAJE (independientes del bitfield de protecciones) ---
 VOLTAJE_ADVERTENCIA_ALTA = 56.4
@@ -144,6 +101,7 @@ log = logging.getLogger("dbus-huawei-battery")
 class HuaweiBatteryDriver:
     def __init__(self):
         self._client = ModbusTcpClient(GATEWAY_IP, port=GATEWAY_PORT, timeout=MODBUS_TIMEOUT_S)
+        self._kwarg_ok = None  # parametro de esclavo que acepta esta version de pymodbus
         self._service = self._crear_servicio_dbus()
         self._conectar_modbus()
 
@@ -166,14 +124,14 @@ class HuaweiBatteryDriver:
                              register=False)
 
         svc.add_path('/Mgmt/ProcessName', __file__)
-        svc.add_path('/Mgmt/ProcessVersion', '2.2')
+        svc.add_path('/Mgmt/ProcessVersion', VERSION)
         svc.add_path('/Mgmt/Connection', f'Modbus TCP {GATEWAY_IP}:{GATEWAY_PORT}')
 
         svc.add_path('/DeviceInstance', DEVICE_INSTANCE)
         svc.add_path('/ProductId', 0)
         svc.add_path('/ProductName', 'Huawei ESM-48150B1')
         svc.add_path('/CustomName', 'Huawei ESM-48150B1')
-        svc.add_path('/FirmwareVersion', '2.2')
+        svc.add_path('/FirmwareVersion', VERSION)
         svc.add_path('/HardwareVersion', '1.0')
         svc.add_path('/Connected', 1)
         svc.add_path('/Serial', f'huawei-esm-{DEVICE_INSTANCE}')
@@ -226,20 +184,24 @@ class HuaweiBatteryDriver:
         se manda con el esclavo por defecto equivocado, devolviendo un
         error de "No response" en vez de una excepcion de Python. Por eso
         hay que revisar isError() despues de CADA intento, no solo
-        capturar excepciones."""
-        for kwargs_intento in (
-            {"device_id": SLAVE_ID},
-            {"slave": SLAVE_ID},
-            {"unit": SLAVE_ID},
-        ):
+        capturar excepciones.
+
+        El nombre de parametro que funcione se recuerda y se prueba primero
+        en los ciclos siguientes, para no gastar un timeout por bloque."""
+        nombres = ["device_id", "slave", "unit"]
+        if self._kwarg_ok in nombres:
+            nombres.remove(self._kwarg_ok)
+            nombres.insert(0, self._kwarg_ok)
+        for nombre in nombres:
             try:
-                res = self._client.read_holding_registers(address=addr, count=count, **kwargs_intento)
+                res = self._client.read_holding_registers(address=addr, count=count, **{nombre: SLAVE_ID})
             except TypeError:
                 continue
             except Exception as e:
-                log.debug(f"Fallo leyendo bloque {addr} con {kwargs_intento}: {e}")
+                log.debug(f"Fallo leyendo bloque {addr} con {nombre}={SLAVE_ID}: {e}")
                 continue
             if res is not None and not res.isError():
+                self._kwarg_ok = nombre
                 return res.registers
         return None
 
@@ -444,7 +406,7 @@ def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     driver = HuaweiBatteryDriver()
     GLib.timeout_add(POLL_INTERVAL_MS, driver.actualizar)
-    log.info("Driver Huawei battery v2.2 iniciado. Publicando en dbus...")
+    log.info(f"Driver Huawei battery v{VERSION} iniciado ({GATEWAY_IP}:{GATEWAY_PORT}, esclavo {SLAVE_ID})")
 
     mainloop = GLib.MainLoop()
     try:
@@ -457,31 +419,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-"""
---------------------------------------------------------------------------
-COMO ACTUALIZAR EN EL CERBO (via SSH):
---------------------------------------------------------------------------
-1. Detener el servicio:
-     svc -d /service/dbus-huawei-battery
-
-2. Desde una ventana NUEVA de PowerShell (sin SSH), subir el archivo:
-     scp "C:\\ruta\\dbus-huawei-battery-v2.2.py" root@192.168.1.22:/data/dbus-huawei-battery/dbus-huawei-battery.py
-
-3. Dar permisos y reiniciar:
-     chmod +x /data/dbus-huawei-battery/dbus-huawei-battery.py
-     svc -u /service/dbus-huawei-battery
-
-4. Verificar:
-     svstat /service/dbus-huawei-battery
-     dbus -y com.victronenergy.battery.huawei_42 / GetValue
-
-5. Solo despues de confirmar que corre bien, en la interfaz del Cerbo:
-   Ajustes -> Configuracion del sistema -> Control de carga ->
-   desactivar "Limite la tension de carga de la bateria gestionada"
-   (para que DVCC use el valor dinamico del driver en vez del fijo manual)
-
-RECORDATORIO: tras cada corte de energia del GATEWAY (no del Cerbo),
-revisa en http://192.168.1.27 -> Port Parameter -> Work Mode = "TCP Server"
---------------------------------------------------------------------------
-"""

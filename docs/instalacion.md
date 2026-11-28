@@ -1,171 +1,200 @@
-# Guía de instalación — nueva obra / nuevo Cerbo
+# Guía de instalación
 
-Pasos para replicar esta integración en una instalación nueva.
+Pasos para poner en marcha la integración en una instalación nueva.
 
-## 1. Requisitos físicos
+## 1. Conexión física
 
-- Batería Huawei ESM-48150B1 o ESM-48100B1, con su bus RS485 (RJ45, pines A/B)
-  accesible.
-- Gateway RS485↔Ethernet (probado con **USR-IOT 304-SOCKA1**).
-- Cerbo GX con Venus OS, en la misma red (cable o WiFi) que el gateway.
-- Acceso SSH al Cerbo (ver sección 3).
+```
+[Batería Huawei ESM] --RS485 (puerto COM_IN)--> [Gateway USR-IOT 304-SOCKA1] --red--> [Router/Switch]
+                                                                                        ├── PC (pruebas)
+                                                                                        └── Cerbo GX (driver)
+```
 
-## 2. Configurar el gateway
+- Batería Huawei **ESM-48150B1** o **ESM-48100B1**: el cable RS485 va al
+  puerto **COM_IN** (no COM_OUT).
+- Gateway RS485↔Ethernet probado: **USR-IOT 304-SOCKA1**.
+- PC, gateway y Cerbo deben estar **en la misma red**.
+- Si el Cerbo tiene cable Ethernet y WiFi activos en la misma subred, deja
+  solo la interfaz que vayas a usar (ver `troubleshooting.md`).
 
-Desde VCOM o la interfaz web del gateway:
+## 2. Configuración estándar del gateway
 
-1. Modo de operación: **"Modbus Simple Protocol Conversion"** (modo EDGE
-   Gateway) — NO "Transparente".
-2. **Work Mode = "TCP Server"** (el Cerbo se conecta a él, no al revés).
-3. Puerto TCP: `8235` (o el que se haya configurado — anótalo).
-4. Parámetros serie del lado RS485: 9600 baudios, paridad par (EVEN), 1 stop
-   bit (valores típicos documentados para estas baterías — confirmar si no
-   responde).
+Entra a `http://<ip-del-gateway>` desde el navegador de la PC.
 
-**Importante:** el Work Mode y la paridad de este gateway tienden a
-revertirse a sus valores de fábrica (TCP Client / paridad NONE) tras un corte
-de energía. Revisa esto manualmente cada vez que haya un corte, no hay fix
-permanente conocido todavía.
+**Port Parameter** (valores originales del equipo, estándar para todas las
+instalaciones):
 
-## 3. Acceso SSH al Cerbo
+| Campo | Valor |
+|---|---|
+| Baud Rate | `9600` |
+| Data Size | `8` bit |
+| Parity | `NONE` |
+| Stop Bits | `1` bit |
+| Local Port Number | `8235` |
+| Remote Port Number | `8234` (no se usa) |
+| Work Mode | `TCP Server` |
+| Client Overrun Mechanism | `KICK` |
+| Client Access Quantity | `4` |
 
-1. En la interfaz del Cerbo: **Ajustes → General → Acceso** (o similar según
-   versión), subir el "Access Level" a Superuser/instalador si es necesario.
-2. Activar SSH en **Ajustes → General → Acceso remoto** o similar.
-3. Conseguir la IP del Cerbo:
-   - Si está en una red WiFi conocida: revisar el router, o usar VCOM/ARP.
-   - Si cambia constantemente (DHCP): considerar pasar a **IP Manual** en
-     Ajustes → Conectividad → WiFi, para evitar tener que recuperarla cada
-     vez.
-4. Conectar por SSH directo en la LAN (recomendado) en vez del túnel remoto
-   de soporte de Victron — el túnel remoto puede estar bloqueado por
-   firewalls que cierran puertos no estándar:
+**EDGE Gateway**: modo **"Modbus Simple Protocol Conversion"** (no
+"Transparente").
+
+Después de guardar, reinicia el gateway desde **Module Management → Restart**.
+Tras un corte de energía, vuelve a revisar que los valores sigan así.
+
+## 3. Probar la batería desde la PC (Windows)
+
+Antes de tocar el Cerbo, confirma desde la PC que la batería responde.
+
+1. Instala **Python 3** desde python.org y marca **"Add Python to PATH"**.
+2. En PowerShell:
+   ```powershell
+   pip install pymodbus==3.6.9
    ```
+3. Edita `scripts-validacion\config.py` con la IP del gateway:
+   ```python
+   GATEWAY_IP = "192.168.1.17"
+   GATEWAY_PORT = 8235
+   SLAVE_ID = 214
+   ```
+4. Ejecuta:
+   ```powershell
+   cd scripts-validacion
+   python escanear_direcciones.py   # confirma la direccion Modbus (214)
+   python leer_bateria.py           # lectura continua, Ctrl+C para salir
+   ```
+
+Si ves voltaje (≈ 48–54 V), SOC y límites con valores lógicos, la
+comunicación funciona y puedes seguir con el Cerbo.
+
+## 4. Acceso SSH al Cerbo
+
+1. En el Cerbo: **Ajustes → General**, subir el *Access Level* a
+   *Superuser* y activar **SSH en LAN**.
+2. Anota la IP del Cerbo. Se recomienda ponerle **IP manual** (Ajustes →
+   Conectividad) para que no cambie.
+3. Desde PowerShell (Windows 10/11 ya trae `ssh` y `scp`):
+   ```powershell
    ssh root@<ip-del-cerbo>
    ```
 
-**Nota:** si el Cerbo tiene cable Ethernet y WiFi activos a la vez en la
-misma subred, puede haber enrutamiento incorrecto hacia el gateway.
-Desconecta el cable Ethernet y deja solo la interfaz activa que vas a usar.
+Usa SSH directo por la red local; el túnel remoto de Victron suele estar
+bloqueado por firewalls.
 
-## 4. Instalar pymodbus en el Cerbo
+## 5. Configurar y subir el driver
 
-Venus OS no trae `pip`. Instalación manual:
+Edita el bloque de configuración al inicio de `driver/dbus-huawei-battery.py`:
+
+```python
+GATEWAY_IP = "192.168.1.17"      # IP del gateway
+GATEWAY_PORT = 8235
+SLAVE_ID = 214
+DEVICE_INSTANCE = 42             # unico por bateria en el mismo Cerbo
+```
+
+Súbelo desde PowerShell, en la carpeta del repositorio:
+
+```powershell
+ssh root@<ip-del-cerbo> "mkdir -p /data/dbus-huawei-battery/service/log"
+scp driver\dbus-huawei-battery.py root@<ip-del-cerbo>:/data/dbus-huawei-battery/
+```
+
+## 6. Instalar pymodbus y crear el servicio en el Cerbo
+
+Conectado por SSH al Cerbo, pega este bloque completo:
 
 ```bash
+# pymodbus (Venus OS no trae pip)
 cd /tmp
 curl -LO https://files.pythonhosted.org/packages/source/p/pymodbus/pymodbus-3.6.9.tar.gz
 tar xzf pymodbus-3.6.9.tar.gz
-cp -r pymodbus-3.6.9/pymodbus /usr/lib/python3.8/site-packages/   # ajusta la ruta de site-packages según tu version de Venus OS
+SP=$(python3 -c "import site; print(site.getsitepackages()[0])")
+cp -r pymodbus-3.6.9/pymodbus "$SP"/
+
+# servicio (daemontools)
+D=/data/dbus-huawei-battery
+chmod +x $D/dbus-huawei-battery.py
+printf '#!/bin/sh\nexec python3 %s/dbus-huawei-battery.py\n' $D > $D/service/run
+printf '#!/bin/sh\nexec multilog t s25000 n4 %s/log\n' $D > $D/service/log/run
+chmod +x $D/service/run $D/service/log/run
+ln -s $D/service /service/dbus-huawei-battery
+
+# arranque automatico tras reinicios
+[ -f /data/rc.local ] || echo '#!/bin/sh' > /data/rc.local
+grep -q dbus-huawei-battery /data/rc.local || echo "ln -s $D/service /service/dbus-huawei-battery" >> /data/rc.local
+chmod +x /data/rc.local
+
+sleep 5; svstat /service/dbus-huawei-battery
 ```
 
-(Si la versión de Python/Venus OS es distinta, ajustar la ruta de destino —
-verificar con `python3 -c "import sys; print(sys.path)"`).
+Debe mostrar `up (pid ...)`.
 
-## 5. Copiar el driver al Cerbo
+Si el Cerbo no tiene internet, descarga `pymodbus-3.6.9.tar.gz` en la PC,
+súbelo con `scp` a `/tmp` del Cerbo y ejecuta el bloque sin la línea `curl`.
 
-Desde tu PC (PowerShell o terminal, en una ventana **nueva**, sin la sesión
-SSH abierta):
+## 7. Configurar el Cerbo
+
+1. **Ajustes → Configuración del sistema → Monitor de batería** →
+   seleccionar "Huawei ESM-48150B1". Sin este paso el panel sigue mostrando
+   los datos calculados por el MultiPlus.
+2. **Ajustes → Configuración del sistema → Control de carga (DVCC)** →
+   activar, y desactivar "Limitar la tensión de carga de la batería
+   gestionada" para que DVCC use el valor dinámico del driver.
+
+## 8. Validar
 
 ```bash
-scp driver/dbus-huawei-battery.py root@<ip-del-cerbo>:/data/dbus-huawei-battery/dbus-huawei-battery.py
-```
-
-Antes de subir, edita en el script las constantes de configuración de la
-instalación (al inicio del archivo):
-
-```python
-GATEWAY_IP = "..."        # IP del gateway en esta instalación
-GATEWAY_PORT = 8235
-SLAVE_ID = 214             # confirmar con escanear_direcciones_huawei.py si no es 214
-DEVICE_INSTANCE = 42       # único por instalación si hay varias baterías/drivers
-```
-
-## 6. Crear el servicio persistente (daemontools)
-
-Por SSH, en el Cerbo:
-
-```bash
-mkdir -p /data/dbus-huawei-battery/service/log
-chmod +x /data/dbus-huawei-battery/dbus-huawei-battery.py
-```
-
-Crear `/data/dbus-huawei-battery/service/run`:
-```bash
-#!/bin/sh
-exec python3 /data/dbus-huawei-battery/dbus-huawei-battery.py
-```
-
-Crear `/data/dbus-huawei-battery/service/log/run`:
-```bash
-#!/bin/sh
-exec multilog t s25000 n4 /data/dbus-huawei-battery/log
-```
-
-Dar permisos de ejecución:
-```bash
-chmod +x /data/dbus-huawei-battery/service/run
-chmod +x /data/dbus-huawei-battery/service/log/run
-```
-
-Activar el servicio:
-```bash
-ln -s /data/dbus-huawei-battery/service /service/dbus-huawei-battery
-```
-
-Verificar que esté corriendo:
-```bash
-svstat /service/dbus-huawei-battery
-# debe mostrar algo como: up (pid 1234) 5 seconds
-```
-
-## 7. Hacerlo persistente tras reinicios
-
-Agregar a `/data/rc.local` (crear el archivo si no existe, y darle permisos
-de ejecución con `chmod +x /data/rc.local`):
-
-```bash
-ln -s /data/dbus-huawei-battery/service /service/dbus-huawei-battery
-```
-
-## 8. Seleccionar la batería en la interfaz del Cerbo
-
-**Paso crítico que se olvida fácilmente:** por defecto el Cerbo NO selecciona
-automáticamente la batería custom. Hay que elegirla explícitamente:
-
-**Ajustes → Configuración del sistema → Monitor de batería** → seleccionar
-"Huawei ESM-48150B1" (o el nombre configurado).
-
-Sin este paso, el panel sigue mostrando datos indirectos calculados por el
-MultiPlus en vez de los datos reales de la batería.
-
-## 9. Activar DVCC
-
-**Ajustes → Configuración del sistema → Control de carga (DVCC)** → activar,
-y desactivar "Limite la tensión de carga de la batería gestionada" para que
-DVCC use el valor dinámico que publica el driver en vez de un límite fijo
-manual.
-
-## 10. Validar
-
-```bash
-dbus -y com.victronenergy.battery.huawei_42 / GetValue
+dbus -y com.victronenergy.battery.huawei_42 /Soc GetValue
 dbus -y com.victronenergy.battery.huawei_42 /CustomInfo/UltimaLecturaOk GetValue
 dbus -y com.victronenergy.battery.huawei_42 /CustomInfo/SegundosDesdeUltimaLectura GetValue
+tail -f /data/dbus-huawei-battery/log/current | tai64nlocal
 ```
 
-Si `/CustomInfo/SegundosDesdeUltimaLectura` crece sin parar, el driver dejó
-de poder leer la batería — revisar conexión al gateway (ver
-`docs/troubleshooting.md`).
+`SegundosDesdeUltimaLectura` debe quedarse por debajo de ~10. Si crece sin
+parar, el driver no está pudiendo leer la batería (ver `troubleshooting.md`).
 
-## Desinstalación (si se necesita retirar el driver)
+## Actualizar el driver
+
+```powershell
+scp driver\dbus-huawei-battery.py root@<ip-del-cerbo>:/data/dbus-huawei-battery/
+ssh root@<ip-del-cerbo> "svc -t /service/dbus-huawei-battery"
+```
+
+## Varias baterías (opcional)
+
+Usa `driver/dbus-huawei-battery-multi.py`: una entrada en la lista
+`BATERIAS` por batería, cada una con su propio gateway y un
+`device_instance` distinto. Se instala igual que arriba, pero en
+`/data/dbus-huawei-battery-multi/` y con el servicio
+`/service/dbus-huawei-battery-multi`. No lo corras a la vez que el driver de
+una batería con el mismo `device_instance`.
+
+## Watchdog del gateway (opcional)
+
+`driver/watchdog-gateway-huawei.py` registra en el log cuándo el gateway
+deja de aceptar conexiones. Ajusta `GATEWAY_IP` y se instala como otro
+servicio:
+
+```bash
+D=/data/watchdog-gateway-huawei
+mkdir -p $D/service/log
+# (subir watchdog-gateway-huawei.py a $D con scp)
+chmod +x $D/watchdog-gateway-huawei.py
+printf '#!/bin/sh\nexec python3 %s/watchdog-gateway-huawei.py\n' $D > $D/service/run
+printf '#!/bin/sh\nexec multilog t s25000 n4 %s/log\n' $D > $D/service/log/run
+chmod +x $D/service/run $D/service/log/run
+ln -s $D/service /service/watchdog-gateway-huawei
+grep -q watchdog-gateway-huawei /data/rc.local || echo "ln -s $D/service /service/watchdog-gateway-huawei" >> /data/rc.local
+```
+
+## Desinstalación
 
 ```bash
 svc -d /service/dbus-huawei-battery
 rm /service/dbus-huawei-battery
-# editar /data/rc.local y quitar la línea del symlink, si se agregó
+sed -i '/dbus-huawei-battery/d' /data/rc.local
 rm -rf /data/dbus-huawei-battery
 ```
 
-Y en la interfaz del Cerbo, volver a seleccionar el Monitor de batería
-original (o automático) en Ajustes → Configuración del sistema.
+Y en el Cerbo, volver a elegir el Monitor de batería original en
+Ajustes → Configuración del sistema.
