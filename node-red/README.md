@@ -15,8 +15,17 @@ con el cable **Victron RS485 to USB**, y Node-RED la lee por **Modbus RTU**.
 
 ## 1. Cable
 
-Usa el cable **Victron "RS485 to USB interface"**, el que tiene un extremo
-de cables sueltos. **No sirve el cable VE.Direct-USB**: ese es TTL, no RS485.
+Sirve cualquier **cable conversor USB ↔ RS485** (chip FTDI, CH340 o CP210x).
+Hay dos casos:
+
+- **Conversor que ya trae RJ45 para la batería:** se enchufa directo al
+  puerto **COM_IN** de la batería y al USB del Cerbo. No hay que cablear
+  nada, siempre que el RJ45 del conversor tenga A/B en los mismos pines que
+  el puerto de la batería (revisa ambos manuales).
+- **Cable Victron "RS485 to USB interface"** (extremo de cables sueltos):
+  cablear según la tabla de abajo.
+
+**No sirve el cable VE.Direct-USB**: ese es TTL, no RS485.
 
 | Color del cable Victron | Señal | Va a la batería |
 |---|---|---|
