@@ -107,6 +107,23 @@ segundos:
 Los registros y escalas son los mismos que usa el driver Python (ver
 `docs/registros-modbus.md`).
 
+## Capturas
+
+Flujo funcionando, con los datos en la pestaña de depuración:
+
+![Flujo y datos](capturas/1-flujo-y-datos.png)
+
+Nodo de conexión "Huawei RS485" (puerto serie, 9600 8N1, Unit-Id 214):
+
+![Configuracion del puerto serie](capturas/2-configuracion-puerto-serie.png)
+
+Nodo de lectura (FC3, dirección 0, 6 registros cada 3 s):
+
+![Nodo de lectura](capturas/3-nodo-lectura.png)
+
+Las capturas se tomaron con una batería simulada en un puerto serie
+virtual; los valores son de ejemplo.
+
 ## Alternativa recomendada para usarla como batería del sistema
 
 Si además de leerla quieres que el Cerbo la use como **Monitor de batería**
