@@ -1,0 +1,176 @@
+[
+  {
+    "id": "huawei_tab",
+    "type": "tab",
+    "label": "Bateria Huawei (RS485 USB)",
+    "disabled": false,
+    "info": "Lee la bateria Huawei ESM por Modbus RTU con el cable USB-RS485 conectado al Cerbo. Ver node-red/README.md"
+  },
+  {
+    "id": "huawei_nota",
+    "type": "comment",
+    "z": "huawei_tab",
+    "name": "Puerto: /dev/ttyUSB0 | 9600 8N1 | esclavo 214 (editar en el nodo de configuracion 'Huawei RS485')",
+    "info": "",
+    "x": 330,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "huawei_r1",
+    "type": "modbus-read",
+    "z": "huawei_tab",
+    "name": "Datos basicos 0x0000 x6",
+    "topic": "bloque1",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "0",
+    "quantity": "6",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "2",
+    "server": "huawei_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 190,
+    "y": 100,
+    "wires": [
+      [
+        "huawei_decode"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "huawei_r2",
+    "type": "modbus-read",
+    "z": "huawei_tab",
+    "name": "Limites 0x100B x3",
+    "topic": "limites",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "4107",
+    "quantity": "3",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "2",
+    "server": "huawei_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 190,
+    "y": 160,
+    "wires": [
+      [
+        "huawei_decode"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "huawei_r3",
+    "type": "modbus-read",
+    "z": "huawei_tab",
+    "name": "Alarmas 0x0046 x4",
+    "topic": "alarmas",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "70",
+    "quantity": "4",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "2",
+    "server": "huawei_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 190,
+    "y": 220,
+    "wires": [
+      [
+        "huawei_decode"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "huawei_decode",
+    "type": "function",
+    "z": "huawei_tab",
+    "name": "Decodificar",
+    "func": "// Une los 3 bloques Modbus y aplica las mismas escalas que el driver Python\nif (msg.topic === 'limites') { context.set('lim', msg.payload); return null; }\nif (msg.topic === 'alarmas') { context.set('alm', msg.payload); return null; }\nif (msg.topic !== 'bloque1') return null;\n\nconst conSigno = v => (v > 32767 ? v - 65536 : v);\nconst hex = v => '0x' + v.toString(16).toUpperCase().padStart(4, '0');\nconst r = msg.payload;              // [V, Vpaquete, I, SOC, SOH, Tmax]\nconst lim = context.get('lim');     // [lim_desc, -, lim_carga]\nconst alm = context.get('alm');     // [fallos, -, protecciones, advertencias]\n\nconst voltaje = r[0] * 0.01;               // validado\nconst corriente = conSigno(r[2]) * 0.01;   // inferido, pendiente de confirmar\n\nmsg.payload = {\n    voltaje: +voltaje.toFixed(2),\n    corriente: +corriente.toFixed(2),\n    potencia: Math.round(voltaje * corriente),\n    soc: Math.max(0, Math.min(r[3], 100)),\n    soh: r[4],\n    temperatura: conSigno(r[5]),\n    limite_descarga: lim ? +(lim[0] * 0.1).toFixed(1) : null,\n    limite_carga: lim ? +(lim[2] * 0.1).toFixed(1) : null,\n    fallos: alm ? hex(alm[0]) : null,\n    protecciones: alm ? hex(alm[2]) : null,\n    advertencias: alm ? hex(alm[3]) : null,\n    hora: new Date().toISOString()\n};\nif (alm && alm[2] !== 0) {\n    node.warn('Proteccion activa: ' + hex(alm[2]));\n}\nnode.status({fill: 'green', shape: 'dot',\n             text: `${msg.payload.voltaje} V  ${msg.payload.soc} %  ${msg.payload.corriente} A`});\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 450,
+    "y": 160,
+    "wires": [
+      [
+        "huawei_debug"
+      ]
+    ]
+  },
+  {
+    "id": "huawei_debug",
+    "type": "debug",
+    "z": "huawei_tab",
+    "name": "Bateria",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 640,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "huawei_rtu",
+    "type": "modbus-client",
+    "name": "Huawei RS485",
+    "clienttype": "serial",
+    "bufferCommands": true,
+    "stateLogEnabled": false,
+    "queueLogEnabled": false,
+    "failureLogEnabled": true,
+    "tcpHost": "127.0.0.1",
+    "tcpPort": "502",
+    "tcpType": "DEFAULT",
+    "serialPort": "/dev/ttyUSB0",
+    "serialType": "RTU-BUFFERD",
+    "serialBaudrate": "9600",
+    "serialDatabits": "8",
+    "serialStopbits": "1",
+    "serialParity": "none",
+    "serialConnectionDelay": "100",
+    "serialAsciiResponseStartDelimiter": "0x3A",
+    "unit_id": "214",
+    "commandDelay": "50",
+    "clientTimeout": "2000",
+    "reconnectOnTimeout": true,
+    "reconnectTimeout": "2000",
+    "parallelUnitIdsAllowed": false
+  }
+]

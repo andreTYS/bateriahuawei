@@ -65,6 +65,7 @@ Guía completa paso a paso: [`docs/instalacion.md`](docs/instalacion.md).
 | `scripts-validacion/escanear_direcciones.py` | Encuentra la dirección Modbus de la batería |
 | `scripts-validacion/leer_bateria.py` | Lectura continua completa (mismos datos que el driver) |
 | `scripts-validacion/leer_crudo.py` | Valores crudos, para validar la escala de corriente |
+| `node-red/` | Alternativa sin gateway: lectura por cable RS485-USB con Node-RED |
 | `docs/instalacion.md` | Instalación paso a paso |
 | `docs/registros-modbus.md` | Mapa de registros Modbus y escalas |
 | `docs/troubleshooting.md` | Problemas encontrados en campo y su solución |
