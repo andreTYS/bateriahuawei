@@ -1,4 +1,4 @@
-# Lectura directa por RS485-USB con Node-RED (sin gateway ni router)
+# Batería Huawei en Victron con Node-RED (cable RS485-USB, sin gateway)
 
 Alternativa al gateway USR-IOT: la batería se conecta **directo al Cerbo GX**
 con el cable **Victron RS485 to USB**, y Node-RED la lee por **Modbus RTU**.
@@ -8,10 +8,13 @@ con el cable **Victron RS485 to USB**, y Node-RED la lee por **Modbus RTU**.
                                                                                       Node-RED
 ```
 
-> **Importante:** este flujo **lee y muestra** los datos en Node-RED. No
-> registra la batería como "Monitor de batería" ni le da a DVCC los límites
-> de carga/descarga ni las protecciones del driver Python. Para eso usa el
-> driver de `driver/` (ver la sección "Alternativa recomendada" al final).
+Hay dos flujos para importar. **Importa solo uno**, porque los dos usan el
+mismo puerto USB:
+
+| Archivo | Qué hace |
+|---|---|
+| **`flow-huawei-victron.json`** (recomendado) | Publica la batería en el Cerbo como **batería virtual**: aparece en el panel, en **VRM**, se puede elegir como **Monitor de batería** y da los límites de carga/descarga a **DVCC**, con las mismas protecciones y fail-safe que el driver Python |
+| `flow-huawei-rs485.json` | Solo lee y muestra los datos en Node-RED (diagnóstico) |
 
 ## 1. Cable
 
@@ -82,17 +85,72 @@ ls /dev/serial/by-id/
 3. Abre `https://<ip-del-cerbo>:1881` desde la PC.
 4. Si no aparecen los nodos **modbus**, instálalos desde **Menú → Manage
    palette → Install → `node-red-contrib-modbus`**.
+5. Para el flujo Victron hace falta el nodo **Virtual Device** (grupo
+   "Victron Energy" de la paleta), que viene con Venus OS Large. Si no
+   aparece, o no ofrece el tipo **Battery**, actualiza el Cerbo a la última
+   versión de firmware.
+
+Si el driver Python (`dbus-huawei-battery`) está instalado en este Cerbo,
+detenlo antes (`svc -d /service/dbus-huawei-battery`); si no, aparecerán dos
+baterías.
 
 ## 4. Importar el flujo
 
-1. En Node-RED: **Menú → Import** → pega el contenido de
-   `flow-huawei-rs485.json` → **Import**.
-2. Doble clic en cualquier nodo de lectura → lápiz junto a **Server
-   "Huawei RS485"** → revisa:
+1. En Node-RED: **Menú → Import → select a file to import** → elige
+   `flow-huawei-victron.json` (o `flow-huawei-rs485.json` para solo leer)
+   → **Import**.
+2. Doble clic en cualquier nodo de lectura → lápiz junto a **Server** →
+   revisa:
    - **Serial port:** `/dev/ttyUSB0` o la ruta `/dev/serial/by-id/...`
    - **Baud rate** 9600, **Data bits** 8, **Stop bits** 1, **Parity** none
    - **Unit-Id:** 214
 3. **Deploy**.
+
+### Flujo Victron: configurar el Cerbo
+
+Tras el Deploy, el nodo **"Huawei ESM-48150B1"** muestra
+`Updated 13 paths for battery (N)`, donde N es su DeviceInstance. Luego, en
+el Cerbo:
+
+1. **Ajustes → Configuración del sistema → Monitor de batería** → elige
+   **"Huawei ESM-48150B1"**.
+2. **Ajustes → Configuración del sistema → Control de carga (DVCC)** →
+   activar. Si aparece **"BMS de control"**, elige "Huawei ESM-48150B1".
+   Desactiva "Limitar la tensión de carga de la batería gestionada" para
+   que DVCC use el valor dinámico del flujo.
+3. En **VRM** la batería aparece en la lista de dispositivos a los pocos
+   minutos.
+
+Para comprobarlo por SSH:
+
+```bash
+dbus -y | grep battery.virtual
+dbus -y com.victronenergy.battery.virtual_<id> /Soc GetValue
+dbus -y com.victronenergy.battery.virtual_<id> /Info/MaxChargeVoltage GetValue
+```
+
+**Capacidad:** viene configurada en 150 Ah (ESM-48150B1). Para una
+ESM-48100B1, abre el nodo "Huawei ESM-48150B1" y pon 100.
+
+**Qué publica el nodo "Protecciones y DVCC"** (misma lógica y valores que el
+driver Python):
+
+| Situación | Efecto |
+|---|---|
+| Normal | Voltaje, corriente, potencia, SOC, SOH, temperatura; límites de corriente que reporta la batería; tensión máx. de carga 55 V |
+| ≥ 56,4 V | Alarma alta 1, tensión máx. de carga 54 V |
+| ≥ 57,5 V | Alarma alta 2, tensión máx. de carga 52 V (vuelve a 55 V al bajar de 55,5 V) |
+| ≤ 46 V | Alarma baja 1, corriente de descarga al 50 % |
+| ≤ 44 V | Alarma baja 2, corriente de descarga al 10 % (vuelve al 100 % al subir de 47 V) |
+| SOC < 10 % | Alarma de SOC bajo |
+| ~15 s sin respuesta | `Connected = 0` |
+| 5 min sin refrescar límites | Fail-safe: 53 V, 5 A de carga, 5 A de descarga |
+
+Los umbrales se cambian al inicio del código del nodo "Protecciones y DVCC".
+Si salta una protección de la batería, aparece un aviso con su código en la
+pestaña de depuración.
+
+### Flujo de solo lectura
 
 El nodo "Decodificar" muestra debajo voltaje, SOC y corriente. En la
 pestaña de depuración (icono del bicho) se ven todos los datos cada 3
@@ -109,11 +167,20 @@ Los registros y escalas son los mismos que usa el driver Python (ver
 
 ## Capturas
 
-Flujo funcionando, con los datos en la pestaña de depuración:
+Flujo Victron funcionando: los nodos de lectura activos, "Protecciones y DVCC"
+con los valores y la batería virtual publicada en el D-Bus:
+
+![Flujo Victron](capturas/4-flujo-victron.png)
+
+Nodo **Virtual Device** configurado como batería de 150 Ah:
+
+![Bateria virtual](capturas/5-bateria-virtual.png)
+
+Flujo de solo lectura, con los datos en la pestaña de depuración:
 
 ![Flujo y datos](capturas/1-flujo-y-datos.png)
 
-Nodo de conexión "Huawei RS485" (puerto serie, 9600 8N1, Unit-Id 214):
+Nodo de conexión al puerto serie (9600 8N1, Unit-Id 214):
 
 ![Configuracion del puerto serie](capturas/2-configuracion-puerto-serie.png)
 
@@ -123,13 +190,3 @@ Nodo de lectura (FC3, dirección 0, 6 registros cada 3 s):
 
 Las capturas se tomaron con una batería simulada en un puerto serie
 virtual; los valores son de ejemplo.
-
-## Alternativa recomendada para usarla como batería del sistema
-
-Si además de leerla quieres que el Cerbo la use como **Monitor de batería**
-con **DVCC** y las protecciones de sobrevoltaje/bajo voltaje y fail-safe,
-lo indicado es el driver Python (`driver/dbus-huawei-battery.py`) leyendo
-por el mismo cable USB en vez de por el gateway.
-
-El cable USB no puede usarse a la vez desde Node-RED y desde el driver:
-elige uno de los dos.
