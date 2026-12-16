@@ -1,0 +1,219 @@
+[
+  {
+    "id": "hvic_tab",
+    "type": "tab",
+    "label": "Bateria Huawei -> Victron",
+    "disabled": false,
+    "info": "Lee la bateria Huawei ESM por Modbus RTU (cable RS485-USB) y la publica en el Cerbo como bateria virtual, con limites para DVCC. Ver node-red/README.md"
+  },
+  {
+    "id": "hvic_nota",
+    "type": "comment",
+    "z": "hvic_tab",
+    "name": "Puerto /dev/ttyUSB0 | 9600 8N1 | esclavo 214  ->  bateria virtual en el Cerbo (Monitor de bateria + DVCC)",
+    "info": "",
+    "x": 400,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "hvic_r1",
+    "type": "modbus-read",
+    "z": "hvic_tab",
+    "name": "Datos basicos 0x0000 x6",
+    "topic": "bloque1",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "0",
+    "quantity": "6",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "5",
+    "server": "hvic_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 200,
+    "y": 100,
+    "wires": [
+      [
+        "hvic_logica"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "hvic_r2",
+    "type": "modbus-read",
+    "z": "hvic_tab",
+    "name": "Limites 0x100B x3",
+    "topic": "limites",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "4107",
+    "quantity": "3",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "5",
+    "server": "hvic_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 200,
+    "y": 160,
+    "wires": [
+      [
+        "hvic_logica"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "hvic_r3",
+    "type": "modbus-read",
+    "z": "hvic_tab",
+    "name": "Alarmas 0x0046 x4",
+    "topic": "alarmas",
+    "showStatusActivities": true,
+    "logIOActivities": false,
+    "showErrors": true,
+    "unitid": "214",
+    "dataType": "HoldingRegister",
+    "adr": "70",
+    "quantity": "4",
+    "rate": "3",
+    "rateUnit": "s",
+    "delayOnStart": true,
+    "startDelayTime": "5",
+    "server": "hvic_rtu",
+    "useIOFile": false,
+    "ioFile": "",
+    "useIOForPayload": false,
+    "emptyMsgOnFail": false,
+    "x": 200,
+    "y": 220,
+    "wires": [
+      [
+        "hvic_logica"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "hvic_tick",
+    "type": "inject",
+    "z": "hvic_tab",
+    "name": "Vigilancia cada 3 s",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "3",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "10",
+    "topic": "tick",
+    "x": 210,
+    "y": 280,
+    "wires": [
+      [
+        "hvic_logica"
+      ]
+    ]
+  },
+  {
+    "id": "hvic_logica",
+    "type": "function",
+    "z": "hvic_tab",
+    "name": "Protecciones y DVCC",
+    "func": "// Bateria Huawei ESM -> bateria virtual Victron (misma logica que el driver Python)\n// Entradas: topic 'bloque1' | 'limites' | 'alarmas' (nodos Modbus) y 'tick' (cada 3 s)\n// Salida: objeto con rutas D-Bus para el nodo \"Virtual Device\" (bateria)\n\n// ---------- Escalas ----------\nconst VOLTAGE_SCALE = 0.01;   // validado\nconst CURRENT_SCALE = 0.01;   // inferido, pendiente de confirmar con pinza\nconst LIMITE_SCALE  = 0.1;    // validado\n\n// ---------- Sobrevoltaje (reduce MaxChargeVoltage) ----------\nconst V_ADV_ALTA = 56.4, V_ALARMA_ALTA = 57.5, V_RECUP_ALTA = 55.5;\nconst MCV_NORMAL = 55.0, MCV_ADVERTENCIA = 54.0, MCV_ALARMA = 52.0;\n\n// ---------- Bajo voltaje (reduce MaxDischargeCurrent) ----------\nconst V_ADV_BAJA = 46.0, V_ALARMA_BAJA = 44.0, V_RECUP_BAJA = 47.0;\nconst F_DESC_NORMAL = 1.0, F_DESC_ADVERTENCIA = 0.5, F_DESC_ALARMA = 0.1;\n\n// ---------- Comunicacion y fail-safe ----------\nconst SIN_DATOS_DESCONECTADO_S = 15;   // ~5 lecturas fallidas seguidas -> Connected = 0\nconst STALE_FAILSAFE_S = 300;          // 5 min sin refrescar limites -> valores conservadores\nconst FS_MCV = 53.0, FS_MCC = 5.0, FS_MDC = 5.0;\n\nconst ahora = Date.now();\nif (context.get('inicio') === undefined) {\n    context.set('inicio', ahora);\n    context.set('refrescoLimites', ahora);\n    context.set('mcv', MCV_NORMAL);\n    context.set('fDesc', F_DESC_NORMAL);\n    context.set('alarmaAlta', 0);\n    context.set('alarmaBaja', 0);\n}\nconst conSigno = v => (v > 32767 ? v - 65536 : v);\nconst hex = v => '0x' + v.toString(16).toUpperCase().padStart(4, '0');\n\nfunction failsafeActivo() {\n    return (ahora - context.get('refrescoLimites')) / 1000 >= STALE_FAILSAFE_S;\n}\nfunction valoresFailsafe(p) {\n    if (!context.get('enFailsafe')) node.error('FAIL-SAFE: sin refrescar limites, valores conservadores');\n    context.set('enFailsafe', true);\n    p['/Info/MaxChargeVoltage'] = FS_MCV;\n    p['/Info/MaxChargeCurrent'] = FS_MCC;\n    p['/Info/MaxDischargeCurrent'] = FS_MDC;\n}\n\n// ----- Guardar limites y alarmas -----\nif (msg.topic === 'limites') {\n    context.set('lim', msg.payload);\n    context.set('refrescoLimites', ahora);\n    return null;\n}\nif (msg.topic === 'alarmas') {\n    context.set('alm', msg.payload);\n    if (msg.payload[2] !== 0) node.warn('Proteccion activa (bitfield crudo): ' + hex(msg.payload[2]));\n    return null;\n}\n\n// ----- Vigilancia periodica: sin datos / fail-safe -----\nif (msg.topic === 'tick') {\n    const ultima = context.get('ultimaLectura') || context.get('inicio');\n    const segSinDatos = (ahora - ultima) / 1000;\n    const p = {};\n    if (segSinDatos >= SIN_DATOS_DESCONECTADO_S && context.get('conectado') !== false) {\n        p['/Connected'] = 0;\n        context.set('conectado', false);\n        node.status({fill: 'red', shape: 'ring', text: `sin respuesta de la bateria (${segSinDatos.toFixed(0)} s)`});\n    }\n    if (failsafeActivo()) valoresFailsafe(p);\n    if (Object.keys(p).length === 0) return null;\n    msg.payload = p;\n    return msg;\n}\n\nif (msg.topic !== 'bloque1') return null;\n\n// ----- Lectura principal -----\nconst r = msg.payload;   // [V, Vpaquete, I, SOC, SOH, Tmax]\nif (!Array.isArray(r) || r.length < 6) return null;\n\nconst voltaje = r[0] * VOLTAGE_SCALE;\nconst corriente = conSigno(r[2]) * CURRENT_SCALE;\nconst soc = Math.max(0, Math.min(r[3], 100));\ncontext.set('ultimaLectura', ahora);\ncontext.set('conectado', true);\n\nconst p = {\n    '/Dc/0/Voltage': +voltaje.toFixed(2),\n    '/Dc/0/Current': +corriente.toFixed(2),\n    '/Dc/0/Power': Math.round(voltaje * corriente),\n    '/Dc/0/Temperature': conSigno(r[5]),\n    '/Soc': soc,\n    '/Soh': r[4],\n    '/Alarms/LowSoc': soc < 10 ? 2 : 0,\n    '/Connected': 1\n};\n\nconst lim = context.get('lim');   // [limite_desc, -, limite_carga]\nif (failsafeActivo()) {\n    valoresFailsafe(p);\n} else if (lim) {\n    if (context.get('enFailsafe')) node.warn('Fail-safe despejado');\n    context.set('enFailsafe', false);\n    const limDesc = lim[0] * LIMITE_SCALE;\n    p['/Info/MaxChargeCurrent'] = +(lim[2] * LIMITE_SCALE).toFixed(1);\n\n    // Sobrevoltaje con histeresis\n    if (voltaje >= V_ALARMA_ALTA) {\n        if (context.get('alarmaAlta') !== 2) node.warn(`ALARMA sobrevoltaje ${voltaje.toFixed(2)} V`);\n        context.set('alarmaAlta', 2); context.set('mcv', MCV_ALARMA);\n    } else if (voltaje >= V_ADV_ALTA) {\n        context.set('alarmaAlta', 1); context.set('mcv', MCV_ADVERTENCIA);\n    } else if (voltaje <= V_RECUP_ALTA) {\n        context.set('alarmaAlta', 0); context.set('mcv', MCV_NORMAL);\n    }\n    // Bajo voltaje con histeresis\n    if (voltaje <= V_ALARMA_BAJA) {\n        if (context.get('alarmaBaja') !== 2) node.warn(`ALARMA bajo voltaje ${voltaje.toFixed(2)} V`);\n        context.set('alarmaBaja', 2); context.set('fDesc', F_DESC_ALARMA);\n    } else if (voltaje <= V_ADV_BAJA) {\n        context.set('alarmaBaja', 1); context.set('fDesc', F_DESC_ADVERTENCIA);\n    } else if (voltaje >= V_RECUP_BAJA) {\n        context.set('alarmaBaja', 0); context.set('fDesc', F_DESC_NORMAL);\n    }\n    p['/Alarms/HighVoltage'] = context.get('alarmaAlta');\n    p['/Alarms/LowVoltage'] = context.get('alarmaBaja');\n    p['/Info/MaxChargeVoltage'] = context.get('mcv');\n    p['/Info/MaxDischargeCurrent'] = +(limDesc * context.get('fDesc')).toFixed(1);\n}\n\nnode.status({fill: context.get('enFailsafe') ? 'yellow' : 'green', shape: 'dot',\n             text: `${p['/Dc/0/Voltage']} V  ${soc} %  ${p['/Dc/0/Current']} A` +\n                   (context.get('enFailsafe') ? '  FAIL-SAFE' : '')});\nmsg.payload = p;\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 480,
+    "y": 180,
+    "wires": [
+      [
+        "hvic_bateria",
+        "hvic_debug"
+      ]
+    ]
+  },
+  {
+    "id": "hvic_bateria",
+    "type": "victron-virtual",
+    "z": "hvic_tab",
+    "name": "Huawei ESM-48150B1",
+    "outputs": 1,
+    "device": "battery",
+    "default_values": false,
+    "battery_capacity": "150",
+    "include_battery_temperature": true,
+    "battery_voltage_preset": "48",
+    "battery_voltage_custom": 48,
+    "x": 750,
+    "y": 160,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "hvic_debug",
+    "type": "debug",
+    "z": "hvic_tab",
+    "name": "Valores publicados",
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 740,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "hvic_rtu",
+    "type": "modbus-client",
+    "name": "Huawei RS485 (Victron)",
+    "clienttype": "serial",
+    "bufferCommands": true,
+    "stateLogEnabled": false,
+    "queueLogEnabled": false,
+    "failureLogEnabled": true,
+    "tcpHost": "127.0.0.1",
+    "tcpPort": "502",
+    "tcpType": "DEFAULT",
+    "serialPort": "/dev/ttyUSB0",
+    "serialType": "RTU-BUFFERD",
+    "serialBaudrate": "9600",
+    "serialDatabits": "8",
+    "serialStopbits": "1",
+    "serialParity": "none",
+    "serialConnectionDelay": "100",
+    "serialAsciiResponseStartDelimiter": "0x3A",
+    "unit_id": "214",
+    "commandDelay": "50",
+    "clientTimeout": "2000",
+    "reconnectOnTimeout": true,
+    "reconnectTimeout": "2000",
+    "parallelUnitIdsAllowed": false
+  }
+]
